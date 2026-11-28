@@ -242,6 +242,8 @@ def activate_with_key(config, license_key: str) -> Tuple[bool, str]:
     """
     卡密激活全流程：验签 → 防重放 → 写入 users[mc]（含防篡改收据 vip_receipt）与 orders[key]。
     """
+    from .env_config import StateUpdate
+
     mc = str(config.settings.get("hwid", "")).strip().upper()
     if not mc:
         return False, "本机机器码尚未生成，请重启程序后重试"
@@ -255,32 +257,39 @@ def activate_with_key(config, license_key: str) -> Tuple[bool, str]:
     ids = card_identifiers(license_key, expiry, mc, sig_bytes)
     card_id = ids[0]
 
-    state = config.load_state()
-    orders = state.setdefault("orders", {})
-    if any(i in orders for i in ids):
-        return False, "该激活码已在本机核销过（一码一次）"
-
     days = _expiry_to_days(expiry)
     is_life = (expiry == LIFETIME_EXPIRY)
 
-    users = state.setdefault("users", {})
-    now = time.time()
-    u = users.setdefault(mc, {
-        "hwid": mc, "invite_code": "", "is_paid_vip": 0,
-        "total_paid_usdt": 0.0, "vip_expire_at": now, "is_lifetime": False,
-        "invited_by_code": "", "created_at": now,
-    })
-    if not u.get("invite_code"):
-        u["invite_code"] = "INV-" + hashlib.sha256(mc.encode("utf-8")).hexdigest()[:6].upper()
-    u["is_paid_vip"] = 1
-    u["is_lifetime"] = bool(u.get("is_lifetime", False) or is_life)
-    current_expiry = float(u.get("vip_expire_at", now) or now)
-    # 终身卡不再叠加天数（避免「终身 + 终身」把时间戳推到溢出区间）
-    u["vip_expire_at"] = current_expiry if is_life and u.get("is_lifetime") else max(now, current_expiry) + days * 86400.0
-    u["license_key"] = f"CPTC-{expiry}-{sig_bytes.hex().upper()}"
-    orders[card_id] = {
-        "txid": card_id, "hwid": mc, "plan_code": f"card_{expiry}",
-        "amount_usdt": 0.0, "days_granted": days, "created_at": now,
-    }
-    config.save_state(state)
-    return True, f"激活成功：已开通至 {'终身有效' if is_life else expiry}（+{days} 天），VIP 容量与权益已生效"
+    def activate_in_state(state):
+        orders = state.setdefault("orders", {})
+        if any(identifier in orders for identifier in ids):
+            return StateUpdate((False, "该激活码已在本机核销过（一码一次）"), False)
+
+        users = state.setdefault("users", {})
+        now = time.time()
+        user = users.setdefault(mc, {
+            "hwid": mc, "invite_code": "", "is_paid_vip": 0,
+            "total_paid_usdt": 0.0, "vip_expire_at": now, "is_lifetime": False,
+            "invited_by_code": "", "created_at": now,
+        })
+        if not user.get("invite_code"):
+            user["invite_code"] = "INV-" + hashlib.sha256(mc.encode("utf-8")).hexdigest()[:6].upper()
+        user["is_paid_vip"] = 1
+        user["is_lifetime"] = bool(user.get("is_lifetime", False) or is_life)
+        current_expiry = float(user.get("vip_expire_at", now) or now)
+        # 终身卡不再叠加天数（避免「终身 + 终身」把时间戳推到溢出区间）
+        user["vip_expire_at"] = (
+            current_expiry if is_life and user["is_lifetime"]
+            else max(now, current_expiry) + days * 86400.0
+        )
+        user["license_key"] = f"CPTC-{expiry}-{sig_bytes.hex().upper()}"
+        orders[card_id] = {
+            "txid": card_id, "hwid": mc, "plan_code": f"card_{expiry}",
+            "amount_usdt": 0.0, "days_granted": days, "created_at": now,
+        }
+        return StateUpdate(
+            (True, f"激活成功：已开通至 {'终身有效' if is_life else expiry}（+{days} 天），VIP 容量与权益已生效"),
+            True,
+        )
+
+    return config.update_state(activate_in_state)

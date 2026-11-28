@@ -13,6 +13,7 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from urllib.parse import urlparse
 import urllib.parse
@@ -277,6 +278,7 @@ class TranslatorEngine:
         self._last_call_hash: str = ""
         self._last_call_ts: float = 0.0
         self._last_result: Dict[str, Any] = {}
+        self._inflight: Dict[str, Future] = {}
         self.total_requests: int = 0
         self.offline_fallback_count: int = 0
         self.blocked_spam_count: int = 0
@@ -366,6 +368,67 @@ class TranslatorEngine:
         return {"ok": False, "latency_ms": latency, "sample": "", "msg": f"接口调用失败: {err}"}
 
     def translate(
+        self,
+        raw_text: Any,
+        target_lang: str = "en",
+        trigger_source: str = "ManualInput",
+        force_offline: bool = False,
+        archive_to_wall: bool = True,
+    ) -> Dict[str, Any]:
+        """执行翻译；同一上下文中已在执行的请求共享一个 Future 和结果。"""
+        settings = getattr(self.config, "settings", {}) or {}
+        try:
+            configured_key = str(self.config.secret_store.get("custom_api_key", "") or "")
+        except Exception:
+            configured_key = ""
+        context = {
+            "text": str(raw_text),
+            "target": str(target_lang or FALLBACK_TARGET_LANG),
+            "trigger": str(trigger_source),
+            "force_offline": bool(force_offline),
+            "archive": bool(archive_to_wall),
+            "source": str(settings.get("source_lang", "auto") or "auto"),
+            "offline": bool(settings.get("offline_mode", False)),
+            "persona": str(settings.get("domain_mode", "") or ""),
+            "provider": str(settings.get("translation_engine", "google_gtx") or "google_gtx"),
+            "base_url": str(settings.get("custom_base_url", "") or ""),
+            "model": str(settings.get("custom_model", "") or ""),
+            "credential_fingerprint": hashlib.sha256(configured_key.encode("utf-8")).hexdigest(),
+        }
+        inflight_key = hashlib.sha256(
+            json.dumps(context, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        with self._lock:
+            future = self._inflight.get(inflight_key)
+            is_leader = future is None
+            if future is None:
+                future = Future()
+                self._inflight[inflight_key] = future
+        if not is_leader:
+            shared_result = dict(future.result())
+            shared_result["note"] = "并发相同请求已合并，复用正在执行的结果"
+            shared_result["debounced"] = True
+            return shared_result
+
+        try:
+            result = self._translate_impl(
+                raw_text=raw_text,
+                target_lang=target_lang,
+                trigger_source=trigger_source,
+                force_offline=force_offline,
+                archive_to_wall=archive_to_wall,
+            )
+            future.set_result(result)
+            return result
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                if self._inflight.get(inflight_key) is future:
+                    self._inflight.pop(inflight_key, None)
+
+    def _translate_impl(
         self,
         raw_text: Any,
         target_lang: str = "en",

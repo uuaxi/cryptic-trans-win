@@ -125,10 +125,27 @@ class SecretStore:
             payload = _dpapi_protect(payload)
         # 保留上一份可用副本
         if self.path.exists():
+            backup_tmp = ""
             try:
-                self.backup_path.write_bytes(self.path.read_bytes())
+                backup_fd, backup_tmp = tempfile.mkstemp(
+                    prefix=".secrets-backup-", suffix=".tmp", dir=str(self.data_dir)
+                )
+                with os.fdopen(backup_fd, "wb") as backup_file:
+                    backup_file.write(self.path.read_bytes())
+                    backup_file.flush()
+                    os.fsync(backup_file.fileno())
+                os.replace(backup_tmp, self.backup_path)
+                backup_tmp = ""
+                if sys.platform != "win32":
+                    os.chmod(self.backup_path, 0o600)
             except OSError:
                 pass
+            finally:
+                if backup_tmp:
+                    try:
+                        os.unlink(backup_tmp)
+                    except FileNotFoundError:
+                        pass
         fd, tmp = tempfile.mkstemp(prefix=".secrets-", suffix=".tmp", dir=str(self.data_dir))
         try:
             with os.fdopen(fd, "wb") as f:
@@ -197,6 +214,19 @@ class SecretStore:
             data.pop(key, None)
             self._write_payload(data)
             self._cache = data
+
+    def delete_many(self, keys: List[str]) -> None:
+        """Remove multiple entries with one atomic write when any value exists."""
+        with self._lock:
+            data = dict(self._load_all(isolate_on_error=True))
+            changed = False
+            for key in keys:
+                if key in data:
+                    data.pop(key)
+                    changed = True
+            if changed:
+                self._write_payload(data)
+                self._cache = data
 
     def get_many(self, keys: List[str]) -> Dict[str, str]:
         with self._lock:

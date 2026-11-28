@@ -4,7 +4,7 @@
 环境变量配置、免费可商用中文字体加载与本地原子持久化存储中心
 严格遵循：
 1. 所有密钥一律通过环境变量 os.getenv() 占位读取，绝不硬编码明文。
-2. 状态存储采用跨文件系统零锁冲突的原子 JSON 引擎（兼容本地磁盘、网络挂载盘与虚拟沙箱文件系统）。
+2. 状态存储采用原子 JSON 写入，并以线程锁和协作式跨进程文件锁保护完整读改写事务。
 """
 import hashlib
 import json
@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from .file_lock import get_file_lock
 
 try:
     from dotenv import load_dotenv
@@ -189,6 +191,9 @@ class AppConfig:
         self.data_dir: Path = base
         self.settings_file: Path = self.data_dir / "app_settings.json"
         self.state_file: Path = self.data_dir / "cryptic_state.json"
+        self._state_process_lock = get_file_lock(
+            self.state_file.with_suffix(self.state_file.suffix + ".lock")
+        )
         # 启动期非致命告警（凭据库重建 / 迁移失败等），由界面读取后以 Toast 提示，
         # 绝不因这些可恢复问题阻断启动（审计 C5）。
         self.startup_warnings: List[str] = []
@@ -231,9 +236,30 @@ class AppConfig:
         legacy_key = str(self.settings.get("custom_api_key", "") or "").strip()
         if legacy_key:
             try:
-                if not self.secret_store.get("custom_api_key"):
+                stored_key = self.secret_store.get("custom_api_key")
+                if not stored_key:
                     self.secret_store.set("custom_api_key", legacy_key)
-                self._legacy_key_migrated = True
+                    self._legacy_key_migrated = True
+                elif stored_key == legacy_key:
+                    self._legacy_key_migrated = True
+                else:
+                    # 两份都非空且不同：先把旧值保存在安全凭据库备用槽位，
+                    # 再允许清除 settings JSON 中的明文副本。
+                    conflict_slot = "custom_api_key_legacy_conflict"
+                    for suffix in range(1, 101):
+                        alternate = self.secret_store.get(conflict_slot)
+                        if not alternate or alternate == legacy_key:
+                            if not alternate:
+                                self.secret_store.set(conflict_slot, legacy_key)
+                            break
+                        conflict_slot = f"custom_api_key_legacy_conflict_{suffix + 1}"
+                    else:
+                        raise RuntimeError("API Key 冲突备份槽位已满")
+                    self._legacy_key_migrated = True
+                    self.startup_warnings.append(
+                        "检测到安全凭据库与旧设置中的 API Key 冲突；当前继续使用安全凭据库主值，"
+                        "旧设置值已加密保存在备用凭据项；确认当前配置后保存一次翻译引擎设置即可清理备用值"
+                    )
             except Exception as exc:
                 self._legacy_key_migrated = False
                 self.startup_warnings.append(
@@ -253,7 +279,7 @@ class AppConfig:
 
     def _migrate_legacy_hwid(self, old_hwid: str, new_hwid: str) -> None:
         """当旧占位指纹升级为真实硬件指纹时，无损迁移 users 与 orders 记录"""
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             try:
                 state = self.load_state()
                 users = state.setdefault("users", {})
@@ -282,7 +308,7 @@ class AppConfig:
         }
 
     def _ensure_state_store(self) -> None:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             if not self.state_file.exists():
                 self.save_state(self._default_state())
 
@@ -294,12 +320,27 @@ class AppConfig:
         # Keep last known-good copy before replacing the primary file.
         if path.exists():
             backup = path.with_suffix(path.suffix + ".bak")
+            backup_tmp = ""
             try:
-                backup_tmp = backup.with_suffix(backup.suffix + ".tmp")
-                backup_tmp.write_bytes(path.read_bytes())
+                backup_fd, backup_tmp = tempfile.mkstemp(
+                    prefix=f".{backup.name}.", suffix=".tmp", dir=str(path.parent)
+                )
+                with os.fdopen(backup_fd, "wb") as f:
+                    f.write(path.read_bytes())
+                    f.flush()
+                    os.fsync(f.fileno())
                 os.replace(backup_tmp, backup)
+                backup_tmp = ""
+                if os.name == "posix":
+                    os.chmod(backup, 0o600)
             except OSError:
                 pass
+            finally:
+                if backup_tmp:
+                    try:
+                        os.unlink(backup_tmp)
+                    except FileNotFoundError:
+                        pass
         fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
         try:
             with os.fdopen(fd, "wb") as f:
@@ -380,7 +421,7 @@ class AppConfig:
         return changed
 
     def load_state(self) -> Dict[str, Any]:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             data = self._read_json_with_backup(self.state_file)
             if isinstance(data, dict):
                 if self._migrate_state(data):
@@ -395,9 +436,9 @@ class AppConfig:
         """原子「读-改-写」：整段持锁，杜绝 load / save 之间的丢失更新（审计 C6）。
 
         mutator(state) 返回 StateUpdate(value, dirty)；dirty=True 才落盘，
-        返回 None 等价于「未改动」。所有调用方共用同一把 _io_lock（RLock）。
+        返回 None 等价于「未改动」。线程锁与路径级跨进程锁覆盖完整读改写区间。
         """
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             outcome = mutator(state)
             if outcome is None:
@@ -430,7 +471,7 @@ class AppConfig:
             self.save_state(data)
 
     def save_state(self, state: Dict[str, Any]) -> None:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             self._atomic_write_json(self.state_file, state)
 
     def default_settings(self) -> Dict[str, Any]:
@@ -532,6 +573,13 @@ class AppConfig:
                 self.settings.pop("custom_api_key", None)
             self._atomic_write_json(self.settings_file, self.settings)
 
+    def clear_legacy_api_key_conflicts(self) -> None:
+        """在用户显式保存当前翻译引擎配置后，清理已安全备份的旧 Key 副本。"""
+        slots = ["custom_api_key_legacy_conflict"] + [
+            f"custom_api_key_legacy_conflict_{suffix}" for suffix in range(2, 101)
+        ]
+        self.secret_store.delete_many(slots)
+
     # ===== 翻译墙容量：免费固定 30；付费 VIP 按设置 50/100/200 =====
     def wall_capacity(self) -> int:
         try:
@@ -557,7 +605,7 @@ class AppConfig:
         image_original: Optional[str] = None,
         image_rendered: Optional[str] = None,
     ) -> int:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             wall_id = int(state.get("next_wall_id", 1))
             item = {
@@ -588,7 +636,7 @@ class AppConfig:
 
     def trim_wall_to_capacity(self) -> int:
         """按当前容量策略淘汰最旧卡片（免费 30 / VIP 50/100/200），返回删除条数"""
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             wall_list = state.setdefault("translation_wall", [])
             capacity = max(1, int(self.wall_capacity()))
@@ -600,7 +648,7 @@ class AppConfig:
 
     def delete_wall_item(self, wall_id: int) -> bool:
         """删除翻译墙上指定一条气泡"""
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             wall_list = state.get("translation_wall", [])
             kept = [x for x in wall_list if int(x.get("id", 0)) != int(wall_id)]
@@ -611,7 +659,7 @@ class AppConfig:
             return False
 
     def list_wall_items(self, limit: int = 50) -> List[Dict[str, Any]]:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             items = list(state.get("translation_wall", []))
             items.sort(key=lambda x: int(x.get("id", 0)), reverse=True)
@@ -622,7 +670,7 @@ class AppConfig:
         return self.list_wall_items(limit=limit)
 
     def clear_wall_items(self) -> int:
-        with self._io_lock:
+        with self._io_lock, self._state_process_lock:
             state = self.load_state()
             deleted = len(state.get("translation_wall", []))
             state["translation_wall"] = []

@@ -57,6 +57,23 @@ def _install_crash_hooks() -> None:
     threading.excepthook = _thread_hook
 
 
+def _show_startup_warnings(win) -> None:
+    """将配置恢复/迁移告警展示给正常 GUI 用户，不只写入自检输出。"""
+    for warning in getattr(getattr(win, "config", None), "startup_warnings", []):
+        message = str(warning)
+        try:
+            toast = getattr(win, "_toast", None)
+            if toast is not None:
+                toast.warning(message)
+                continue
+            log_status = getattr(win, "_log_status", None)
+            if callable(log_status):
+                log_status(f"启动提示：{message}")
+        except Exception:
+            # Startup recovery must not prevent the application from opening.
+            continue
+
+
 _MUTEX_HANDLE = None
 
 
@@ -204,6 +221,7 @@ def main() -> int:
         pass
 
     win.show()
+    _show_startup_warnings(win)
     return app.exec()
 
 

@@ -1024,6 +1024,7 @@ class SettingsWindow(_SettingsBase):
             self._config.settings["custom_model"] = model
             self._config.settings["offline_mode"] = offline
             self._config.save_settings()
+            self._config.clear_legacy_api_key_conflicts()
             self._show_trans_status(True, "✅ 翻译引擎配置已保存；API Key 已存入系统安全凭据存储。")
         except Exception as exc:
             self._show_trans_status(False, f"❌ 安全保存 API Key 失败：{type(exc).__name__}: {exc}")
