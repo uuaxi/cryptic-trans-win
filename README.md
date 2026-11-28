@@ -93,6 +93,10 @@ bash build/build_release_wine.sh /path/to/source /path/to/output
 numpy / onnxruntime / cv2 / rapidocr / shapely / pyclipper / tqdm **原样装配进 `_internal`**，
 并逐个比对文件数与字节数，确保 1:1 无遗漏。
 
+## 持续集成与安装包下载
+
+每次向 `main` 推送或创建面向 `main` 的 Pull Request，GitHub Actions 都会在 Windows x64 runner 上运行 Python/Worker 测试、构建应用、执行打包诊断并生成 NSIS 安装包。成功运行产生的 `Cryptic-V1.2.4-Windows-x64` 构件包含安装程序和 SHA-256 文件，保留 30 天，可从[仓库 Actions 页面](https://github.com/uuaxi/cryptic-translator/actions/workflows/windows-build.yml)下载。
+
 ## 四、云端支付（可选）
 
 签约支付需要先部署 Cloudflare Worker + D1，见 `license-admin/DEPLOY_CLOUDFLARE_D1.md`。

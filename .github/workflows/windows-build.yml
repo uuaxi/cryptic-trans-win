@@ -1,0 +1,103 @@
+name: Windows x64 CI and Installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    name: Test and package Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-windows.txt
+            requirements-dev.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Compile and run Python tests
+        run: |
+          python -m compileall -q core ui main.py
+          python main.py --self-check
+          python -m pytest -q
+
+      - name: Run Worker tests
+        run: node --test tests/test_worker_chain_verifier.mjs
+
+      - name: Build Windows application
+        shell: pwsh
+        run: |
+          python -m PyInstaller Cryptic.spec --noconfirm --clean
+          $appDir = Join-Path $PWD 'dist\Cryptic翻译助手_1.2.4.0'
+          $appExe = Join-Path $appDir 'Cryptic翻译助手.exe'
+          if (-not (Test-Path $appExe)) { throw "PyInstaller output not found: $appExe" }
+          & $appExe --diagnose
+          if ($LASTEXITCODE -ne 0) { throw "Packaged application diagnosis failed with exit code $LASTEXITCODE" }
+
+      - name: Install NSIS if required
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --yes --no-progress
+          }
+          $nsis = Get-Command makensis -ErrorAction SilentlyContinue
+          if ($nsis) {
+            & $nsis.Source "/DAPPDIR=$((Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path)" 'build\Cryptic_installer.nsi'
+          } else {
+            $nsisPath = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+            if (-not (Test-Path $nsisPath)) { throw 'NSIS makensis.exe was not found after installation.' }
+            & $nsisPath "/DAPPDIR=$((Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path)" 'build\Cryptic_installer.nsi'
+          }
+          if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
+          $installer = 'Cryptic翻译助手_1.2.4_安装包.exe'
+          if (-not (Test-Path $installer)) { throw "NSIS output not found: $installer" }
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$installer.sha256", "$hash  $installer`n", [System.Text.Encoding]::ASCII)
+
+      - name: Upload installer artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cryptic-V1.2.4-Windows-x64
+          path: |
+            Cryptic翻译助手_1.2.4_安装包.exe
+            Cryptic翻译助手_1.2.4_安装包.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish artifact link in run summary
+        if: always() && steps.upload.outputs.artifact-url != ''
+        shell: pwsh
+        run: |
+          "## Windows x64 build" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "[Download installer and SHA-256](${{ steps.upload.outputs.artifact-url }})" | Add-Content $env:GITHUB_STEP_SUMMARY
