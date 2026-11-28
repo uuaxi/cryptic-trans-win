@@ -79,6 +79,7 @@ jobs:
             "/DAPPDIR=$packageLink",
             "/DASSETDIR=$(Join-Path $PWD 'assets')",
             "/DLICENSEFILE=$(Join-Path $PWD 'LICENSE.txt')",
+            "/DOUTFILE=$(Join-Path $PWD 'Cryptic_Translator_1.2.4_Setup.exe')",
             'build\Cryptic_installer.nsi'
           )
           $nsis = Get-Command makensis -ErrorAction SilentlyContinue
@@ -90,7 +91,7 @@ jobs:
             & $nsisPath @nsisArgs
           }
           if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
-          $installer = 'Cryptic翻译助手_1.2.4_安装包.exe'
+          $installer = 'Cryptic_Translator_1.2.4_Setup.exe'
           if (-not (Test-Path $installer)) { throw "NSIS output not found: $installer" }
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$installer.sha256", "$hash  $installer`n", [System.Text.Encoding]::ASCII)
@@ -101,8 +102,8 @@ jobs:
         with:
           name: Cryptic-V1.2.4-Windows-x64
           path: |
-            Cryptic翻译助手_1.2.4_安装包.exe
-            Cryptic翻译助手_1.2.4_安装包.exe.sha256
+            Cryptic_Translator_1.2.4_Setup.exe
+            Cryptic_Translator_1.2.4_Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30
 

@@ -81,7 +81,7 @@ pyinstaller Cryptic.spec --noconfirm --clean
 dist\Cryptic翻译助手_1.2.4.0\Cryptic翻译助手.exe --diagnose
 $appDir = (Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path
 New-Item -ItemType Junction -Path 'dist\cryptic_package' -Target $appDir | Out-Null
-makensis /DAPPDIR=dist\cryptic_package "/DASSETDIR=$PWD\assets" "/DLICENSEFILE=$PWD\LICENSE.txt" build\Cryptic_installer.nsi
+makensis /DAPPDIR=dist\cryptic_package "/DASSETDIR=$PWD\assets" "/DLICENSEFILE=$PWD\LICENSE.txt" "/DOUTFILE=$PWD\Cryptic_Translator_1.2.4_Setup.exe" build\Cryptic_installer.nsi
 ```
 
 **在 Linux + Wine 交叉构建**（本次发行版就是这么打出来的）：

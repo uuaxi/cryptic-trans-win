@@ -82,11 +82,13 @@ echo "      装配完成，目录体积：$(du -sh "$DIST_DIR" | cut -f1)"
 echo "[5/5] 打 NSIS 安装包"
 APPDIR_REAL="$(cd "$DIST_DIR" && pwd)"
 ln -sfn "$APPDIR_REAL" "dist/cryptic_package"
+NSIS_OUTFILE="$PWD/Cryptic_Translator_1.2.4_Setup.exe"
 makensis \
   -DAPPDIR="dist/cryptic_package" \
   -DASSETDIR="$PWD/assets" \
   -DLICENSEFILE="$PWD/LICENSE.txt" \
+  -DOUTFILE="$NSIS_OUTFILE" \
   "$SRC/build/Cryptic_installer.nsi"
 
-cp Cryptic翻译助手_*_安装包.exe "$OUT"/ 2>/dev/null || true
-echo "完成：$(ls -lh "$OUT"/Cryptic翻译助手_*_安装包.exe | awk '{print $5, $9}')"
+cp "$NSIS_OUTFILE" "$OUT/Cryptic_Translator_1.2.4_Setup.exe"
+echo "完成：$(ls -lh "$OUT"/Cryptic_Translator_1.2.4_Setup.exe | awk '{print $5, $9}')"
