@@ -1,0 +1,10 @@
+# Cryptic V1.2.4 Windows x64 runtime/build dependencies
+# For release builds, generate and retain a pip-tools/uv lock on the target Windows CI runner.
+PySide6>=6.8,<7
+Pillow>=10,<13
+requests>=2.31,<3
+cryptography>=42,<47
+python-dotenv>=1,<2
+rapidocr-onnxruntime>=1.4,<2
+onnxruntime>=1.18,<2
+pyinstaller>=6.10,<7

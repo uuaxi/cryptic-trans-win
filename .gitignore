@@ -1,0 +1,35 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets.json
+secrets.bin
+/data/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Packaging/build artifacts
+/build/*
+!/build/Cryptic_installer.nsi
+!/build/build_release_wine.sh
+dist/
+*.spec.bak
+*.log
+*.tmp
+*.temp
+*.corrupt-*
+*.bak
+*.archived_*
+# Keep release checksum manifests and source documentation

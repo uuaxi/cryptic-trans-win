@@ -1,0 +1,12 @@
+name = "cryptic-commerce"
+main = "license-admin/cloudflare_worker_txid_lock.js"
+compatibility_date = "2026-11-15"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cryptic-production"
+database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+
+[triggers]
+crons = ["17 * * * *"]
