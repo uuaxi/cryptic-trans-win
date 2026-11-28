@@ -80,7 +80,13 @@ cp LICENSE.txt 使用说明.txt "$DIST_DIR"/ 2>/dev/null || true
 echo "      装配完成，目录体积：$(du -sh "$DIST_DIR" | cut -f1)"
 
 echo "[5/5] 打 NSIS 安装包"
-makensis -DAPPDIR="$BUILD/$DIST_DIR" "$SRC/build/Cryptic_installer.nsi"
+APPDIR_REAL="$(cd "$DIST_DIR" && pwd)"
+ln -sfn "$APPDIR_REAL" "dist/cryptic_package"
+makensis \
+  -DAPPDIR="dist/cryptic_package" \
+  -DASSETDIR="$PWD/assets" \
+  -DLICENSEFILE="$PWD/LICENSE.txt" \
+  "$SRC/build/Cryptic_installer.nsi"
 
 cp Cryptic翻译助手_*_安装包.exe "$OUT"/ 2>/dev/null || true
 echo "完成：$(ls -lh "$OUT"/Cryptic翻译助手_*_安装包.exe | awk '{print $5, $9}')"

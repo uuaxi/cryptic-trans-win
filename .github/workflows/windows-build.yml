@@ -72,13 +72,22 @@ jobs:
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
             choco install nsis --yes --no-progress
           }
+          $appDir = (Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path
+          $packageLink = Join-Path $PWD 'dist\cryptic_package'
+          New-Item -ItemType Junction -Path $packageLink -Target $appDir | Out-Null
+          $nsisArgs = @(
+            "/DAPPDIR=$packageLink",
+            "/DASSETDIR=$(Join-Path $PWD 'assets')",
+            "/DLICENSEFILE=$(Join-Path $PWD 'LICENSE.txt')",
+            'build\Cryptic_installer.nsi'
+          )
           $nsis = Get-Command makensis -ErrorAction SilentlyContinue
           if ($nsis) {
-            & $nsis.Source "/DAPPDIR=$((Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path)" 'build\Cryptic_installer.nsi'
+            & $nsis.Source @nsisArgs
           } else {
             $nsisPath = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
             if (-not (Test-Path $nsisPath)) { throw 'NSIS makensis.exe was not found after installation.' }
-            & $nsisPath "/DAPPDIR=$((Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path)" 'build\Cryptic_installer.nsi'
+            & $nsisPath @nsisArgs
           }
           if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
           $installer = 'Cryptic翻译助手_1.2.4_安装包.exe'

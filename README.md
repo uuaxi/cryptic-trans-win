@@ -79,7 +79,9 @@ pip install -r requirements-windows.txt
 pyinstaller Cryptic.spec --noconfirm --clean
 # 产物：dist\Cryptic翻译助手_1.2.4.0\ ，自检：
 dist\Cryptic翻译助手_1.2.4.0\Cryptic翻译助手.exe --diagnose
-makensis -DAPPDIR=dist\Cryptic翻译助手_1.2.4.0 build\Cryptic_installer.nsi
+$appDir = (Resolve-Path 'dist\Cryptic翻译助手_1.2.4.0').Path
+New-Item -ItemType Junction -Path 'dist\cryptic_package' -Target $appDir | Out-Null
+makensis /DAPPDIR=dist\cryptic_package "/DASSETDIR=$PWD\assets" "/DLICENSEFILE=$PWD\LICENSE.txt" build\Cryptic_installer.nsi
 ```
 
 **在 Linux + Wine 交叉构建**（本次发行版就是这么打出来的）：

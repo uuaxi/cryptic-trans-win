@@ -1,3 +1,4 @@
+!pragma codepage 65001
 ; ---------------------------------------------------------------------------
 ; Cryptic 翻译助手 V1.2.4 · Windows x64 安装包脚本（NSIS 3.x Unicode）
 ; 构建：makensis -DAPPDIR=dist/... Cryptic_installer.nsi
@@ -16,6 +17,12 @@ SetCompressorDictSize 64
 
 !ifndef APPDIR
   !define APPDIR "dist\Cryptic翻译助手_1.2.4.0"
+!endif
+!ifndef ASSETDIR
+  !define ASSETDIR "assets"
+!endif
+!ifndef LICENSEFILE
+  !define LICENSEFILE "LICENSE.txt"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "Cryptic翻译助手_1.2.4_安装包.exe"
@@ -42,13 +49,13 @@ VIAddVersionKey /LANG=2052 "LegalCopyright"  "Copyright (C) 2026 ${APP_PUBLISHER
 !include "FileFunc.nsh"
 
 !define MUI_ABORTWARNING
-!define MUI_ICON "${__FILEDIR__}\..\assets\cryptic.ico"
-!define MUI_UNICON "${__FILEDIR__}\..\assets\cryptic.ico"
+!define MUI_ICON "${ASSETDIR}\cryptic.ico"
+!define MUI_UNICON "${ASSETDIR}\cryptic.ico"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_BITMAP_NOSTRETCH
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}\..\LICENSE.txt"
+!insertmacro MUI_PAGE_LICENSE "${LICENSEFILE}"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
